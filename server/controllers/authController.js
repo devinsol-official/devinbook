@@ -11,6 +11,7 @@ const formatUser = (user) => ({
   planActivatedAt: user.planActivatedAt || null,
   planExpiresAt: user.planExpiresAt || null,
   theme: user.theme || "light",
+  apiKey: user.apiKey || null,
 });
 
 exports.register = async (req, res) => {

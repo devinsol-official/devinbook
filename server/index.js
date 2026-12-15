@@ -36,8 +36,13 @@ app.use(cors({
     credentials: true
 }));
 const { handleWebhook } = require("./controllers/paddleController");
+const agBlogRoutes = require("./routes/agBlogRoutes");
+const blogRoutes = require("./routes/blogRoutes");
 
 app.post("/api/paddle/webhook", express.raw({ type: "application/json" }), handleWebhook);
+
+// Server-to-server AutoGeneratic Blog Automation API (no permissive CORS; supports larger HTML payloads)
+app.use("/ag", express.json({ limit: "2mb" }), agBlogRoutes);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -101,6 +106,8 @@ app.use("/api/paddle", paddleRoutes);
 
 const mcpRoutes = require("./routes/mcpRoutes");
 app.use("/api/mcp", mcpRoutes);
+
+app.use("/api/blog", blogRoutes);
 
 // ─── Midnight Cron: expire subscriptions every night at 00:00 ───────────────
 // Runs at 00:00 every night server time

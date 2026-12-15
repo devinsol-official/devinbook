@@ -13,6 +13,7 @@ interface User {
   planExpiresAt: string | null
   avatarUrl?: string
   theme: "light" | "dark"
+  apiKey?: string | null
 }
 
 interface AuthContextType {

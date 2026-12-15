@@ -23,6 +23,10 @@ const nextConfig = {
 
     return [
       {
+        source: '/ag/:path*',
+        destination: `${backendHost}/ag/:path*`,
+      },
+      {
         source: '/api/mcp',
         destination: `${apiBase}/mcp`,
       },
