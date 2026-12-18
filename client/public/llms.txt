@@ -1,0 +1,21 @@
+# DevinBook by Devinsol
+
+> DevinBook (https://devinbook.devinsol.com) is a mobile-first personal and small-business expense tracking PWA by Devinsol.
+
+## Core Capabilities
+- Real-time daily expense, income, and account transfer logging
+- Multi-account and wallet ledger management
+- Custom categories and item-level tracking
+- Visual analytics, category distribution charts, and daily burn rate monitoring
+- One-click WhatsApp ledger sharing and institutional PDF financial reports
+- Biometric passkey authentication (WebAuthn: Face ID, Touch ID, Windows Hello)
+- Daily recurring deliveries auto-logging
+- Model Context Protocol (MCP) server integration for AI assistants (Claude Desktop, Cursor, Cline)
+
+## Key Pages
+- Home: https://devinbook.devinsol.com/
+- Blog: https://devinbook.devinsol.com/blog
+- Pricing: https://devinbook.devinsol.com/pricing
+- MCP Integration: https://devinbook.devinsol.com/mcp
+- Sitemap: https://devinbook.devinsol.com/sitemap.xml
+- RSS Feed: https://devinbook.devinsol.com/rss.xml

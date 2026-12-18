@@ -110,7 +110,9 @@ function parseSeo(input, warnings) {
       : typeof input.metaDescription === "string"
         ? input.metaDescription.trim()
         : "";
-  const keywords = normalizeStringArray(input.keywords);
+  const keywords = normalizeStringArray(
+    input.keywords !== undefined ? input.keywords : input.focusKeywords
+  );
 
   let canonicalUrl = "";
   if (typeof input.canonicalUrl === "string" && input.canonicalUrl.trim()) {
@@ -266,7 +268,7 @@ router.post("/blog", authenticateAgToken, requireAgPermission("publish"), async 
   try {
     const body = req.body;
     if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return res.status(400).json({ error: "Request body must be a JSON object" });
+      return res.status(422).json({ error: "Request body must be a JSON object" });
     }
 
     const validationErrors = [];
@@ -291,8 +293,8 @@ router.post("/blog", authenticateAgToken, requireAgPermission("publish"), async 
     }
 
     if (validationErrors.length > 0) {
-      return res.status(400).json({
-        error: "Validation failed",
+      return res.status(422).json({
+        error: "externalId, title, content and a valid status are required.",
         details: validationErrors,
       });
     }
@@ -306,8 +308,8 @@ router.post("/blog", authenticateAgToken, requireAgPermission("publish"), async 
     const warnings = [];
     const sanitizedContent = sanitizeBlogHtml(rawContent);
     if (!sanitizedContent) {
-      return res.status(400).json({
-        error: "Validation failed",
+      return res.status(422).json({
+        error: "content is empty after HTML sanitization.",
         details: ["content is empty after HTML sanitization"],
       });
     }

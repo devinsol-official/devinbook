@@ -96,7 +96,12 @@ export function sanitizeClientBlogHtml(html: string): string {
 }
 
 function getBackendApiBase(): string {
-  return process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+  return (
+    process.env.NEXT_PUBLIC_API_URL ||
+    (process.env.NODE_ENV === "production"
+      ? "https://api-devinbook.vercel.app/api"
+      : "http://localhost:5000/api")
+  );
 }
 
 function normalizePost(raw: PublicBlogPost): PublicBlogPost {

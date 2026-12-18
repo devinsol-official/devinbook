@@ -1,0 +1,26 @@
+# DevinBook by Devinsol — Full Product Context
+
+Website: https://devinbook.devinsol.com
+Publisher: Devinsol (https://devinsol.com)
+
+## Overview
+DevinBook is a high-performance Progressive Web App (PWA) and mobile expense tracker engineered for individuals, households, freelancers, and small businesses. It helps users record daily expenditures in seconds, organize cash and bank accounts in one unified ledger, analyze category spending distributions, and share transparent reports.
+
+## Key Features
+1. **High-Speed Transaction Logging**: Record income, expenses, and transfers across multiple wallets or bank accounts in any currency.
+2. **Categories & Itemized Tracking**: Create custom income and expense categories with icons and track recurring items and daily deliveries.
+3. **Visual Financial Intelligence**: Interactive dashboards with daily, weekly, monthly, and month-wise analytics, category pie charts, and daily burn rate tracking.
+4. **WhatsApp Ledger Sharing & PDF Exports**: Generate formatted text ledger summaries for one-click WhatsApp sharing with business partners, clients, or family, plus downloadable PDF reports.
+5. **Passkey Security (WebAuthn)**: Passwordless biometric login via Face ID, Touch ID, and Windows Hello alongside encrypted cloud sync.
+6. **AI & MCP Integration**: Built-in Streamable HTTP Model Context Protocol (MCP) server at https://devinbook.devinsol.com/api/mcp enabling AI tools like Claude Desktop and Cursor to read account summaries, query transactions, and log expenses securely.
+
+## Blog Focus Areas
+- Personal finance habits, daily spending tracking, and budgeting frameworks (e.g., 50/30/20 rule)
+- Small-business bookkeeping, cash tracking, and partner transparency via WhatsApp ledger reports
+- Freelancer expense management and tax-season readiness
+- Digital financial privacy, biometric passkeys, and AI-assisted bookkeeping via MCP
+
+## Discovery Feeds
+- Blog Hub: https://devinbook.devinsol.com/blog
+- Sitemap: https://devinbook.devinsol.com/sitemap.xml
+- RSS Feed: https://devinbook.devinsol.com/rss.xml

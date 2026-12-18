@@ -40,7 +40,7 @@ async function waitForMongo(uri, timeoutMs = 15000) {
 }
 
 test("AutoGeneratic Blog API integration", async (t) => {
-  const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "devinbook-ag-test-"));
+  const dbDir = fs.mkdtempSync(path.join(__dirname, ".tmp-ag-db-"));
   const mongoPort = await getFreePort();
   const mongod = spawn("mongod", ["--dbpath", dbDir, "--port", String(mongoPort), "--bind_ip", "127.0.0.1"], {
     stdio: "ignore",
@@ -145,7 +145,7 @@ test("AutoGeneratic Blog API integration", async (t) => {
         },
         body: JSON.stringify({ externalId: "val-1", title: "No Content", status: "invalid" }),
       });
-      assert.equal(badPayload.status, 400);
+      assert.equal(badPayload.status, 422);
 
       const scriptOnly = await fetch(`${baseUrl}/ag/blog`, {
         method: "POST",
@@ -160,7 +160,7 @@ test("AutoGeneratic Blog API integration", async (t) => {
           status: "draft",
         }),
       });
-      assert.equal(scriptOnly.status, 400);
+      assert.equal(scriptOnly.status, 422);
     });
 
     await t.test("Create draft & published post, sanitize HTML, and verify public visibility", async () => {
@@ -214,7 +214,7 @@ test("AutoGeneratic Blog API integration", async (t) => {
           seo: {
             title: "Smart Expense Habits | DevinBook",
             description: "Guide to daily expense tracking.",
-            keywords: ["expense tracking", "budgeting"],
+            focusKeywords: ["expense tracking", "budgeting"],
           },
           content:
             '<h2>Introduction</h2><p>Track daily expenses.</p><script>alert("xss")</script><img src="https://devinbook.devinsol.com/logo.svg" onerror="alert(1)" alt="logo" /><a href="javascript:alert(2)">bad</a><a href="https://devinbook.devinsol.com" target="_blank">DevinBook</a>',
@@ -237,6 +237,7 @@ test("AutoGeneratic Blog API integration", async (t) => {
       assert.ok(!publicGetJson.item.content.includes("onerror"));
       assert.ok(!publicGetJson.item.content.includes("javascript:"));
       assert.ok(publicGetJson.item.content.includes('rel="noopener noreferrer"'));
+      assert.deepEqual(publicGetJson.item.seo.keywords, ["expense tracking", "budgeting"]);
 
       // 3. Idempotent retry returns HTTP 200 with same ID and no duplicate
       const retryRes = await fetch(`${baseUrl}/ag/blog`, {
