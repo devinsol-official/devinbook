@@ -1,19 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
 const net = require("node:net");
 const express = require("express");
 const mongoose = require("mongoose");
+const jwt = require("jsonwebtoken");
 
 const BlogPost = require("../models/BlogPost");
-const agBlogRoutes = require("../routes/agBlogRoutes");
+const { createAgBlogRouter } = require("../routes/agBlogRoutes");
 const blogRoutes = require("../routes/blogRoutes");
-
-const TEST_TOKEN = "test-high-entropy-token-0123456789abcdef";
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -39,30 +38,48 @@ async function waitForMongo(uri, timeoutMs = 15000) {
   throw new Error("Timed out waiting for ephemeral mongod");
 }
 
-test("AutoGeneratic Blog API integration", async (t) => {
+function signTestJwt(privateKey, overrides = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    iss: "autogeneratic",
+    aud: "https://devinbook.devinsol.com",
+    sub: "blog-automation",
+    scope: ["blog:read", "blog:publish"],
+    iat: now,
+    exp: now + 3600,
+    ...overrides,
+  };
+  return jwt.sign(payload, privateKey, { algorithm: "RS256" });
+}
+
+test("AutoGeneratic Blog API integration (RS256 JWT)", async (t) => {
   const dbDir = fs.mkdtempSync(path.join(__dirname, ".tmp-ag-db-"));
   const mongoPort = await getFreePort();
   const mongod = spawn("mongod", ["--dbpath", dbDir, "--port", String(mongoPort), "--bind_ip", "127.0.0.1"], {
     stdio: "ignore",
   });
 
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const testPubPem = publicKey.export({ type: "spki", format: "pem" });
+  const testPrivPem = privateKey.export({ type: "pkcs8", format: "pem" });
+
+  const { privateKey: wrongPrivKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const wrongPrivPem = wrongPrivKey.export({ type: "pkcs8", format: "pem" });
+
+  const validJwt = signTestJwt(testPrivPem);
+
   let httpServer;
   let baseUrl;
-
-  const prevToken = process.env.AG_BLOG_API_TOKEN;
-  const prevPerms = process.env.AG_BLOG_API_PERMISSIONS;
   const prevPublicBase = process.env.AG_PUBLIC_BASE_URL;
 
   try {
     await waitForMongo(`mongodb://127.0.0.1:${mongoPort}/devinbook_test`);
     await BlogPost.syncIndexes();
 
-    process.env.AG_BLOG_API_TOKEN = TEST_TOKEN;
-    delete process.env.AG_BLOG_API_PERMISSIONS;
     process.env.AG_PUBLIC_BASE_URL = "https://devinbook.devinsol.com";
 
     const app = express();
-    app.use("/ag", express.json({ limit: "2mb" }), agBlogRoutes);
+    app.use("/ag", express.json({ limit: "2mb" }), createAgBlogRouter({ publicKey: testPubPem }));
     app.use("/api/blog", express.json(), blogRoutes);
 
     httpServer = http.createServer(app);
@@ -70,27 +87,68 @@ test("AutoGeneratic Blog API integration", async (t) => {
     const { port } = httpServer.address();
     baseUrl = `http://127.0.0.1:${port}`;
 
-    await t.test("Auth & security checks", async () => {
+    await t.test("JWT auth & security checks", async () => {
       // Missing auth header -> 401
       const noAuth = await fetch(`${baseUrl}/ag/health`);
       assert.equal(noAuth.status, 401);
 
       // Invalid bearer format -> 401
       const badFormat = await fetch(`${baseUrl}/ag/health`, {
-        headers: { Authorization: `Basic ${TEST_TOKEN}` },
+        headers: { Authorization: `Basic ${validJwt}` },
       });
       assert.equal(badFormat.status, 401);
 
-      // Wrong token -> 401
-      const wrongToken = await fetch(`${baseUrl}/ag/blog`, {
-        headers: { Authorization: "Bearer wrong-token" },
+      // Malformed / broken signature JWT -> 401
+      const parts = validJwt.split(".");
+      const tamperedJwt = `${parts[0]}.${parts[1]}.tampered_signature`;
+      const brokenSig = await fetch(`${baseUrl}/ag/health`, {
+        headers: { Authorization: `Bearer ${tamperedJwt}` },
       });
-      assert.equal(wrongToken.status, 401);
+      assert.equal(brokenSig.status, 401);
 
-      // No permissive CORS header on /ag
+      // Wrong signing key -> 401
+      const wrongKeyJwt = signTestJwt(wrongPrivPem);
+      const wrongKey = await fetch(`${baseUrl}/ag/blog`, {
+        headers: { Authorization: `Bearer ${wrongKeyJwt}` },
+      });
+      assert.equal(wrongKey.status, 401);
+
+      // Expired JWT -> 401
+      const now = Math.floor(Date.now() / 1000);
+      const expiredJwt = signTestJwt(testPrivPem, { iat: now - 7200, exp: now - 60 });
+      const expired = await fetch(`${baseUrl}/ag/health`, {
+        headers: { Authorization: `Bearer ${expiredJwt}` },
+      });
+      assert.equal(expired.status, 401);
+
+      // Wrong audience -> 401
+      const wrongAudJwt = signTestJwt(testPrivPem, { aud: "https://other.example" });
+      const wrongAud = await fetch(`${baseUrl}/ag/health`, {
+        headers: { Authorization: `Bearer ${wrongAudJwt}` },
+      });
+      assert.equal(wrongAud.status, 401);
+
+      // Unsigned alg:none JWT -> 401
+      const noneHeader = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+      const nonePayload = Buffer.from(
+        JSON.stringify({
+          iss: "autogeneratic",
+          aud: "https://devinbook.devinsol.com",
+          sub: "blog-automation",
+          scope: ["blog:read", "blog:publish"],
+          iat: now,
+          exp: now + 3600,
+        })
+      ).toString("base64url");
+      const noneRes = await fetch(`${baseUrl}/ag/health`, {
+        headers: { Authorization: `Bearer ${noneHeader}.${nonePayload}.` },
+      });
+      assert.equal(noneRes.status, 401);
+
+      // Valid JWT + no permissive CORS header on /ag
       const corsCheck = await fetch(`${baseUrl}/ag/health`, {
         headers: {
-          Authorization: `Bearer ${TEST_TOKEN}`,
+          Authorization: `Bearer ${validJwt}`,
           Origin: "https://evil.example",
         },
       });
@@ -105,17 +163,22 @@ test("AutoGeneratic Blog API integration", async (t) => {
       });
     });
 
-    await t.test("Permission enforcement (read-only vs publish-only)", async () => {
-      process.env.AG_BLOG_API_PERMISSIONS = "read";
-      const h1 = await fetch(`${baseUrl}/ag/health`, {
-        headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+    await t.test("Scope enforcement (blog:read vs blog:publish)", async () => {
+      const readOnlyJwt = signTestJwt(testPrivPem, { scope: ["blog:read"] });
+      const healthMissingPublish = await fetch(`${baseUrl}/ag/health`, {
+        headers: { Authorization: `Bearer ${readOnlyJwt}` },
       });
-      assert.deepEqual(await h1.json(), { status: "ok", canRead: true, canPublish: false });
+      assert.equal(healthMissingPublish.status, 403);
+
+      const readAllowed = await fetch(`${baseUrl}/ag/blog`, {
+        headers: { Authorization: `Bearer ${readOnlyJwt}` },
+      });
+      assert.equal(readAllowed.status, 200);
 
       const postBlocked = await fetch(`${baseUrl}/ag/blog`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${TEST_TOKEN}`,
+          Authorization: `Bearer ${readOnlyJwt}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -127,20 +190,23 @@ test("AutoGeneratic Blog API integration", async (t) => {
       });
       assert.equal(postBlocked.status, 403);
 
-      process.env.AG_BLOG_API_PERMISSIONS = "publish";
+      const publishOnlyJwt = signTestJwt(testPrivPem, { scope: ["blog:publish"] });
+      const healthMissingRead = await fetch(`${baseUrl}/ag/health`, {
+        headers: { Authorization: `Bearer ${publishOnlyJwt}` },
+      });
+      assert.equal(healthMissingRead.status, 403);
+
       const getBlocked = await fetch(`${baseUrl}/ag/blog`, {
-        headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+        headers: { Authorization: `Bearer ${publishOnlyJwt}` },
       });
       assert.equal(getBlocked.status, 403);
-
-      delete process.env.AG_BLOG_API_PERMISSIONS;
     });
 
-    await t.test("Validation on POST /ag/blog", async () => {
+    await t.test("Validation on POST /ag/blog (422)", async () => {
       const badPayload = await fetch(`${baseUrl}/ag/blog`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${TEST_TOKEN}`,
+          Authorization: `Bearer ${validJwt}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ externalId: "val-1", title: "No Content", status: "invalid" }),
@@ -150,7 +216,7 @@ test("AutoGeneratic Blog API integration", async (t) => {
       const scriptOnly = await fetch(`${baseUrl}/ag/blog`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${TEST_TOKEN}`,
+          Authorization: `Bearer ${validJwt}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -164,11 +230,10 @@ test("AutoGeneratic Blog API integration", async (t) => {
     });
 
     await t.test("Create draft & published post, sanitize HTML, and verify public visibility", async () => {
-      // 1. Draft post should NOT appear in public /api/blog
       const draftRes = await fetch(`${baseUrl}/ag/blog`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${TEST_TOKEN}`,
+          Authorization: `Bearer ${validJwt}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -194,11 +259,10 @@ test("AutoGeneratic Blog API integration", async (t) => {
       const publicDraftCheck = await fetch(`${baseUrl}/api/blog/internal-draft-post`);
       assert.equal(publicDraftCheck.status, 404);
 
-      // 2. Published post with XSS vectors should be sanitized
       const pubRes = await fetch(`${baseUrl}/ag/blog`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${TEST_TOKEN}`,
+          Authorization: `Bearer ${validJwt}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -206,11 +270,14 @@ test("AutoGeneratic Blog API integration", async (t) => {
           title: "Smart Expense Habits",
           slug: "smart-expense-habits",
           excerpt: "Learn smart daily expense tracking.",
-          featuredImage: "https://devinbook.devinsol.com/blogs/finance-mastery.png",
+          featuredImage: {
+            url: "https://devinbook.devinsol.com/blogs/finance-mastery.png",
+            alt: "Finance mastery cover",
+          },
           categories: ["Personal Finance"],
           subcategories: ["Daily Tracking"],
           tags: ["budgeting", "devinbook"],
-          author: { name: "DevinBook Editorial" },
+          author: "DevinBook Editorial",
           seo: {
             title: "Smart Expense Habits | DevinBook",
             description: "Guide to daily expense tracking.",
@@ -239,11 +306,11 @@ test("AutoGeneratic Blog API integration", async (t) => {
       assert.ok(publicGetJson.item.content.includes('rel="noopener noreferrer"'));
       assert.deepEqual(publicGetJson.item.seo.keywords, ["expense tracking", "budgeting"]);
 
-      // 3. Idempotent retry returns HTTP 200 with same ID and no duplicate
+      // Idempotent retry returns HTTP 200 with same ID and no duplicate
       const retryRes = await fetch(`${baseUrl}/ag/blog`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${TEST_TOKEN}`,
+          Authorization: `Bearer ${validJwt}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -262,11 +329,11 @@ test("AutoGeneratic Blog API integration", async (t) => {
       const countSameExt = await BlogPost.countDocuments({ externalId: "ag-pub-1" });
       assert.equal(countSameExt, 1);
 
-      // 4. Slug collision on different externalId adjusts slug and emits warning
+      // Slug collision on different externalId adjusts slug and emits warning
       const slugCollisionRes = await fetch(`${baseUrl}/ag/blog`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${TEST_TOKEN}`,
+          Authorization: `Bearer ${validJwt}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -284,7 +351,6 @@ test("AutoGeneratic Blog API integration", async (t) => {
     });
 
     await t.test("GET /ag/blog isolation and cursor pagination", async () => {
-      // Insert a non-AutoGeneratic manual post to ensure /ag/blog excludes it
       await BlogPost.create({
         source: "manual",
         title: "Manual Non-AG Post",
@@ -294,12 +360,11 @@ test("AutoGeneratic Blog API integration", async (t) => {
         publishedAt: new Date(),
       });
 
-      // Add 2 more AG posts so we have 5 total AG posts
       for (const idx of [3, 4]) {
         const res = await fetch(`${baseUrl}/ag/blog`, {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${TEST_TOKEN}`,
+            Authorization: `Bearer ${validJwt}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -320,7 +385,7 @@ test("AutoGeneratic Blog API integration", async (t) => {
         const qs = new URLSearchParams({ limit: "2" });
         if (cursor) qs.set("cursor", cursor);
         const pageRes = await fetch(`${baseUrl}/ag/blog?${qs.toString()}`, {
-          headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+          headers: { Authorization: `Bearer ${validJwt}` },
         });
         assert.equal(pageRes.status, 200);
         const pageJson = await pageRes.json();
@@ -342,31 +407,24 @@ test("AutoGeneratic Blog API integration", async (t) => {
       assert.equal(collected.length, 5);
       assert.equal(new Set(collected).size, 5);
 
-      // Invalid cursor -> 400
       const badCursor = await fetch(`${baseUrl}/ag/blog?cursor=not-a-valid-cursor`, {
-        headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+        headers: { Authorization: `Bearer ${validJwt}` },
       });
       assert.equal(badCursor.status, 400);
 
-      // Invalid limit -> 400
       const badLimit = await fetch(`${baseUrl}/ag/blog?limit=0`, {
-        headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+        headers: { Authorization: `Bearer ${validJwt}` },
       });
       assert.equal(badLimit.status, 400);
 
-      // Over-max limit clamps to <= 100 and succeeds
       const maxLimit = await fetch(`${baseUrl}/ag/blog?limit=250`, {
-        headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+        headers: { Authorization: `Bearer ${validJwt}` },
       });
       assert.equal(maxLimit.status, 200);
       const maxLimitJson = await maxLimit.json();
       assert.equal(maxLimitJson.items.length, 5);
     });
   } finally {
-    if (prevToken === undefined) delete process.env.AG_BLOG_API_TOKEN;
-    else process.env.AG_BLOG_API_TOKEN = prevToken;
-    if (prevPerms === undefined) delete process.env.AG_BLOG_API_PERMISSIONS;
-    else process.env.AG_BLOG_API_PERMISSIONS = prevPerms;
     if (prevPublicBase === undefined) delete process.env.AG_PUBLIC_BASE_URL;
     else process.env.AG_PUBLIC_BASE_URL = prevPublicBase;
 

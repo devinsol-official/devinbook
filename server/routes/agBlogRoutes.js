@@ -1,7 +1,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const BlogPost = require("../models/BlogPost");
-const { authenticateAgToken, requireAgPermission } = require("../middleware/agAuthMiddleware");
+const { createAgAuthMiddleware, requireAgScopes } = require("../middleware/agAuthMiddleware");
 const {
   sanitizeBlogHtml,
   sanitizeSafeUrl,
@@ -13,8 +13,6 @@ const {
   encodeCursor,
   decodeCursor,
 } = require("../utils/blogHelpers");
-
-const router = express.Router();
 
 const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 20;
@@ -196,17 +194,26 @@ function formatCreateOrIdempotentResponse(doc, warnings = []) {
   };
 }
 
-// 1. GET /ag/health
-router.get("/health", authenticateAgToken, (req, res) => {
-  res.json({
-    status: "ok",
-    canRead: Boolean(req.agAuth.canRead),
-    canPublish: Boolean(req.agAuth.canPublish),
-  });
-});
+function createAgBlogRouter({ publicKey } = {}) {
+  const router = express.Router();
+  const authenticateAgToken = createAgAuthMiddleware(publicKey);
 
-// 2. GET /ag/blog
-router.get("/blog", authenticateAgToken, requireAgPermission("read"), async (req, res) => {
+  // 1. GET /ag/health
+  router.get(
+    "/health",
+    authenticateAgToken,
+    requireAgScopes(["blog:read", "blog:publish"]),
+    (req, res) => {
+      res.json({
+        status: "ok",
+        canRead: Boolean(req.agAuth.canRead),
+        canPublish: Boolean(req.agAuth.canPublish),
+      });
+    }
+  );
+
+  // 2. GET /ag/blog
+  router.get("/blog", authenticateAgToken, requireAgScopes("blog:read"), async (req, res) => {
   try {
     let limit = DEFAULT_LIMIT;
     if (req.query.limit !== undefined) {
@@ -263,8 +270,8 @@ router.get("/blog", authenticateAgToken, requireAgPermission("read"), async (req
   }
 });
 
-// 3. POST /ag/blog
-router.post("/blog", authenticateAgToken, requireAgPermission("publish"), async (req, res) => {
+  // 3. POST /ag/blog
+  router.post("/blog", authenticateAgToken, requireAgScopes("blog:publish"), async (req, res) => {
   try {
     const body = req.body;
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -380,4 +387,10 @@ router.post("/blog", authenticateAgToken, requireAgPermission("publish"), async 
   }
 });
 
-module.exports = router;
+  return router;
+}
+
+const defaultRouter = createAgBlogRouter();
+defaultRouter.createAgBlogRouter = createAgBlogRouter;
+
+module.exports = defaultRouter;

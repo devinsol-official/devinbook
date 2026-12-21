@@ -1,71 +1,91 @@
-const crypto = require("crypto");
+const jwt = require("jsonwebtoken");
+const {
+  AG_JWT_PUBLIC_KEY,
+  AG_JWT_ISSUER,
+  AG_JWT_AUDIENCE,
+  AG_JWT_SUBJECT,
+} = require("../config/agAuth");
 
-function safeTokenEqual(provided, expected) {
-  if (typeof provided !== "string" || typeof expected !== "string") return false;
-  if (!provided || !expected) return false;
-  const providedHash = crypto.createHash("sha256").update(provided, "utf8").digest();
-  const expectedHash = crypto.createHash("sha256").update(expected, "utf8").digest();
-  return crypto.timingSafeEqual(providedHash, expectedHash);
+function parseScopes(scopeClaim) {
+  if (Array.isArray(scopeClaim)) {
+    return new Set(
+      scopeClaim
+        .filter((item) => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+    );
+  }
+  if (typeof scopeClaim === "string") {
+    return new Set(
+      scopeClaim
+        .split(/[\s,]+/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+    );
+  }
+  return new Set();
 }
 
-function parseConfiguredPermissions() {
-  const raw = process.env.AG_BLOG_API_PERMISSIONS;
-  if (!raw || !raw.trim()) {
-    return { canRead: true, canPublish: true };
+function createAgAuthMiddleware(publicKey = AG_JWT_PUBLIC_KEY) {
+  if (typeof publicKey !== "string" || !publicKey.includes("BEGIN PUBLIC KEY")) {
+    throw new Error("Invalid RS256 public key configuration for /ag auth");
   }
-  const perms = new Set(
-    raw
-      .split(",")
-      .map((p) => p.trim().toLowerCase())
-      .filter(Boolean)
-  );
-  return {
-    canRead: perms.has("read"),
-    canPublish: perms.has("publish"),
+
+  return function authenticateAgToken(req, res, next) {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader !== "string") {
+      return res.status(401).json({ error: "Unauthorized: missing Authorization header" });
+    }
+
+    const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+    if (!match || !match[1]) {
+      return res.status(401).json({ error: "Unauthorized: invalid Authorization header format" });
+    }
+
+    const token = match[1];
+
+    try {
+      const decoded = jwt.verify(token, publicKey, {
+        algorithms: ["RS256"],
+        issuer: AG_JWT_ISSUER,
+        audience: AG_JWT_AUDIENCE,
+        subject: AG_JWT_SUBJECT,
+      });
+
+      const scopes = parseScopes(decoded && decoded.scope);
+      req.agAuth = {
+        sub: decoded.sub,
+        scopes,
+        canRead: scopes.has("blog:read"),
+        canPublish: scopes.has("blog:publish"),
+      };
+      return next();
+    } catch {
+      return res.status(401).json({ error: "Unauthorized: invalid or expired token" });
+    }
   };
 }
 
-function authenticateAgToken(req, res, next) {
-  const expectedToken = (process.env.AG_BLOG_API_TOKEN || "").trim();
-  if (!expectedToken) {
-    console.error("[AG Blog Auth] AG_BLOG_API_TOKEN is not configured on the server");
-    return res.status(503).json({ error: "Blog automation API is not configured" });
-  }
+function requireAgScopes(requiredScopes) {
+  const scopeList = Array.isArray(requiredScopes) ? requiredScopes : [requiredScopes];
 
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader !== "string") {
-    return res.status(401).json({ error: "Unauthorized: missing Authorization header" });
-  }
-
-  const match = authHeader.match(/^Bearer\s+(\S+)$/i);
-  if (!match || !match[1]) {
-    return res.status(401).json({ error: "Unauthorized: invalid Authorization header format" });
-  }
-
-  const providedToken = match[1];
-  if (!safeTokenEqual(providedToken, expectedToken)) {
-    return res.status(401).json({ error: "Unauthorized: invalid token" });
-  }
-
-  req.agAuth = parseConfiguredPermissions();
-  return next();
-}
-
-function requireAgPermission(permission) {
   return (req, res, next) => {
-    if (!req.agAuth) {
+    if (!req.agAuth || !(req.agAuth.scopes instanceof Set)) {
       return res.status(401).json({ error: "Unauthorized" });
     }
-    const allowed = permission === "read" ? req.agAuth.canRead : req.agAuth.canPublish;
-    if (!allowed) {
-      return res.status(403).json({ error: `Forbidden: missing ${permission} permission` });
+    for (const scope of scopeList) {
+      if (!req.agAuth.scopes.has(scope)) {
+        return res.status(403).json({ error: `Forbidden: missing required scope (${scope})` });
+      }
     }
     return next();
   };
 }
 
+const authenticateAgToken = createAgAuthMiddleware();
+
 module.exports = {
-  safeTokenEqual,
+  createAgAuthMiddleware,
   authenticateAgToken,
-  requireAgPermission,
+  requireAgScopes,
 };
