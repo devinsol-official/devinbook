@@ -1,8 +1,15 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const BlogPost = require("../models/BlogPost");
 const { sanitizeBlogHtml, sanitizeSafeUrl } = require("../utils/blogHelpers");
 
 const router = express.Router();
+
+async function ensureDbConnected() {
+  if (mongoose.connection.readyState === 1) return;
+  const connectDB = require("../config/db");
+  await connectDB();
+}
 
 function formatPublicPost(doc) {
   return {
@@ -49,6 +56,7 @@ function formatPublicPost(doc) {
 // Public: list published blog posts
 router.get("/", async (req, res) => {
   try {
+    await ensureDbConnected();
     const docs = await BlogPost.find({ status: "published" })
       .sort({ publishedAt: -1, createdAt: -1 })
       .lean();
@@ -63,6 +71,7 @@ router.get("/", async (req, res) => {
 // Public: get single published blog post by slug
 router.get("/:slug", async (req, res) => {
   try {
+    await ensureDbConnected();
     const slug = typeof req.params.slug === "string" ? req.params.slug.trim().toLowerCase() : "";
     if (!slug) {
       return res.status(400).json({ error: "Invalid slug" });

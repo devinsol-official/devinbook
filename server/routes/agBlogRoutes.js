@@ -1,5 +1,6 @@
 const express = require("express");
 const crypto = require("crypto");
+const mongoose = require("mongoose");
 const BlogPost = require("../models/BlogPost");
 const { createAgAuthMiddleware, requireAgScopes } = require("../middleware/agAuthMiddleware");
 const {
@@ -198,6 +199,12 @@ function createAgBlogRouter({ publicKey } = {}) {
   const router = express.Router();
   const authenticateAgToken = createAgAuthMiddleware(publicKey);
 
+  async function ensureDbConnected() {
+    if (mongoose.connection.readyState === 1) return;
+    const connectDB = require("../config/db");
+    await connectDB();
+  }
+
   // 1. GET /ag/health
   router.get(
     "/health",
@@ -215,6 +222,7 @@ function createAgBlogRouter({ publicKey } = {}) {
   // 2. GET /ag/blog
   router.get("/blog", authenticateAgToken, requireAgScopes("blog:read"), async (req, res) => {
   try {
+    await ensureDbConnected();
     let limit = DEFAULT_LIMIT;
     if (req.query.limit !== undefined) {
       const rawLimit = String(req.query.limit).trim();
@@ -305,6 +313,8 @@ function createAgBlogRouter({ publicKey } = {}) {
         details: validationErrors,
       });
     }
+
+    await ensureDbConnected();
 
     // Idempotent check for existing externalId
     const existing = await BlogPost.findOne({ externalId }).lean();
